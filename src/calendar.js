@@ -6,28 +6,33 @@ import { readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { kstDate, validDate } from './dates.js';
-import { isStaleUndated } from './filter.js';
+import { displayKind, isStaleUndated } from './filter.js';
 
 const OUT = process.argv[2] ?? 'site';
-const KIND = { job: '채용', hackathon: '해커톤', contest: '공모전', jam: '게임잼' };
+const KIND = { job: '채용', activity: '대외활동', hackathon: '해커톤', contest: '공모전', jam: '게임잼' };
 const now = new Date();
 const today = kstDate(now.getTime()); // 한국 날짜
 
 // 조건을 통과했고 마감이 지나지 않은 공고만 쓴다. 소식(news)은 마감이 없어 뺀다.
 // 마감일이 없는 공고는 목록에서 마지막으로 본 뒤 며칠이 지나면 끝난 것으로 보고 뺀다.
 export function loadItems(dir = 'data') {
-  const items = [];
+  const items = new Map();
   for (const f of readdirSync(dir).filter((n) => /^items-.+\.json$/.test(n))) {
     for (const raw of JSON.parse(readFileSync(join(dir, f), 'utf8')).items) {
-      if (!raw.matched?.length || !KIND[raw.kind]) continue;
+      if (!raw.matched?.length || !KIND[displayKind(raw)]) continue;
       // 날짜가 이상한 값이면 마감일 없음으로 다룬다(.ics 생성이 통째로 실패하지 않게).
-      const it = validDate(raw.deadline) ? raw : { ...raw, deadline: null };
-      if (it.deadline && it.deadline < today) continue;
+      const it = { ...raw, kind: displayKind(raw), deadline: validDate(raw.deadline) ? raw.deadline : null };
       if (isStaleUndated(it, today)) continue;
-      items.push(it);
+      const key = it.key ?? it.url;
+      const prev = items.get(key);
+      if (!prev || (!prev.deadline && it.deadline) ||
+        (Boolean(prev.deadline) === Boolean(it.deadline) && (it.deadlineUpdatedAt ?? it.firstSeen) > (prev.deadlineUpdatedAt ?? prev.firstSeen))) {
+        items.set(key, it);
+      }
     }
   }
-  return items.sort((a, b) => (a.deadline ?? '9999').localeCompare(b.deadline ?? '9999') || a.title.localeCompare(b.title));
+  return [...items.values()].filter(it => !it.deadline || it.deadline >= today)
+    .sort((a, b) => (a.deadline ?? '9999').localeCompare(b.deadline ?? '9999') || a.title.localeCompare(b.title));
 }
 
 // ---- .ics ----
@@ -70,15 +75,16 @@ export function buildIcs(items, name) {
   for (const it of items) {
     if (!it.deadline) continue;
     const desc = [
-      it.organizer && `주최: ${it.organizer}`,
-      `분류: ${it.matched.filter((m) => m !== '전체').join(', ') || KIND[it.kind]}`,
+      it.organizer && `${it.kind === 'job' ? '회사' : '주최'}: ${it.organizer}`,
+      `분류: ${[it.jobTrack, ...it.matched].filter((m) => m && m !== '전체').join(', ') || KIND[it.kind]}`,
       `출처: ${it.sourceName ?? it.source}`,
       it.url,
     ].filter(Boolean).join('\n');
     lines.push(
       'BEGIN:VEVENT',
       `UID:${createHash('sha1').update(it.key ?? it.url).digest('hex').slice(0, 20)}@career-feed-bot`,
-      `DTSTAMP:${stamp(it.firstSeen ?? now.toISOString())}`,
+      `DTSTAMP:${stamp(it.deadlineUpdatedAt ?? it.firstSeen ?? now.toISOString())}`,
+      ...(it.deadlineUpdatedAt ? [`LAST-MODIFIED:${stamp(it.deadlineUpdatedAt)}`] : []),
       `DTSTART;VALUE=DATE:${it.deadline.replace(/-/g, '')}`,
       `DTEND;VALUE=DATE:${nextDay(it.deadline)}`,
       `SUMMARY:${esc(`[${KIND[it.kind]} 마감] ${it.title}`)}`,
@@ -101,9 +107,9 @@ export function buildPage(items) {
     d: i.deadline ?? null,
     k: i.kind,
     // 채용은 모두 국내·원격이라 '국내'는 빼고, 짧은 경력 표기는 풀어 쓴다.
-    m: i.matched.filter((m) => m !== '전체' && m !== '국내').map((m) => (m === '무관' ? '경력 무관' : m)),
+    m: [...new Set([i.jobTrack, ...i.matched].filter((m) => m && m !== '전체' && m !== '국내').map((m) => (m === '무관' ? '경력 무관' : m)))],
     s: i.sourceName ?? i.source,
-    n: (i.firstSeen ?? '').slice(0, 10),
+    n: i.firstSeen ? kstDate(Date.parse(i.firstSeen)) : '',
   }));
   const data = JSON.stringify({ updated: now.toISOString(), items: rows }).replace(/</g, '\\u003c');
   return readFileSync(new URL('./calendar.html', import.meta.url), 'utf8').replace('__CALENDAR_DATA__', () => data);

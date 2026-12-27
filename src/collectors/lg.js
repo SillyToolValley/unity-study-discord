@@ -7,12 +7,16 @@ const ymd = (s) => {
 };
 
 export async function collect() {
-  const res = await postJson('https://api.careers.lg.com/rmk/search/retrieveJobNoticesList', {
+  const res = await postJson('https://api.careers.lg.com/rmk/job/retrieveJobNoticesList', {
     lnbSearch: '', hashTagText: '', recDate: 'POST_START_DATE', order: 'DESC',
     careerList: [], companyCodeList: [], desireLocList: [], jobGroupList: [],
   });
-  if (res.status !== 'S') throw new Error('LG 목록 조회 실패: ' + JSON.stringify(res).slice(0, 120));
-  return (res.data?.jobNoticeList ?? []).map((j) => ({
+  return parseList(res);
+}
+
+export function parseList(res) {
+  if (res?.status !== 'S' || !Array.isArray(res.data?.jobNoticeList)) throw new Error('LG 공고 목록 조회 실패');
+  return res.data.jobNoticeList.filter((j) => j.noticeStatus === 'POSTING').map((j) => ({
     title: j.jobNoticeName,
     url: `https://careers.lg.com/apply/detail?id=${j.jobNoticeId}`,
     organizer: j.companyName ?? 'LG',

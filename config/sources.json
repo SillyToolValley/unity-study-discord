@@ -472,6 +472,7 @@
       ],
       "enabled": true,
       "board": "insomniac",
+      "allowEmpty": true,
       "region": "global"
     },
     {
@@ -848,7 +849,8 @@
         "junior"
       ],
       "enabled": true,
-      "board": "xai",
+      "board": "spacex",
+      "program": "SpaceXSI",
       "region": "global"
     },
     {
@@ -962,7 +964,7 @@
       "id": "ashby-cursor",
       "name": "Cursor 채용",
       "company": "Cursor",
-      "type": "ashby",
+      "type": "cursor",
       "runner": "cloud",
       "kind": "job",
       "filter": "topics",
@@ -970,7 +972,8 @@
         "junior"
       ],
       "enabled": true,
-      "board": "cursor",
+      "url": "https://cursor.com/careers",
+      "allowEmpty": true,
       "region": "global"
     },
     {

@@ -5,7 +5,7 @@ import { parseDeadline } from '../dates.js';
 export { parseDeadline };
 
 // 자바스크립트로 그려지는 페이지용. 이 PC의 Aside 브라우저에서 페이지를 열고
-// itemSelector에 걸리는 요소의 글자와 링크만 읽어 온다. 모델은 쓰지 않는다.
+// 수집은 REPL에서 처리한다. 통과한 공고의 직무 분류는 별도 Sol 작업이다.
 //
 // 소스 설정:
 //   url            열 페이지
@@ -43,10 +43,23 @@ export function toItems(raw, source) {
       deadline: parseDeadline(r.text),
       location: source.locationLine != null && lines[source.locationLine] ? lines[source.locationLine].split('|')[0].trim() : null,
       tags: [],
-      summary: lines.filter((l) => l !== baseTitle && l !== organizer && l !== prefix).join(' · ').slice(0, 200),
+      summary: lines.filter((l) => l !== baseTitle && l !== organizer && l !== prefix && !/^[·•|]+$/.test(l)).join(' · ').slice(0, 200),
     });
   }
   return items;
+}
+
+export function readAside(code, spawn = spawnSync) {
+  const res = spawn('aside', ['repl', code], { encoding: 'utf8', timeout: 150_000, maxBuffer: 4_000_000, shell: false, windowsHide: true });
+  if (res.error) throw new Error('Aside 실행 실패 ' + res.error.code);
+  // CLI 진단문에는 계정 정보나 실행 코드가 들어갈 수 있다.
+  const line = (res.stdout ?? '').split(/\r?\n/).find(l => l.trimStart().startsWith(MARK));
+  if (!line) throw new Error(/isn't running|daemon auth challenge/i.test(res.stderr ?? '')
+    ? 'Aside 브라우저 연결 끊김' : 'Aside 수집 응답 없음');
+  let result;
+  try { result = JSON.parse(line.trimStart().slice(MARK.length)); } catch { /* 아래에서 처리 */ }
+  if (!Array.isArray(result)) throw new Error('Aside 응답 형식 오류');
+  return result;
 }
 
 export async function collect(source) {
@@ -54,17 +67,20 @@ export async function collect(source) {
     throw new Error(`robots.txt가 막고 있거나 확인할 수 없음: ${source.url}`);
   }
   // 페이지 안에서 도는 코드에는 역슬래시를 쓰지 않는다(전달 과정에서 사라진다). 글자 정리는 여기서 한다.
-  const v = 'p' + Date.now();
-  const code = [
-    `const ${v} = await openTab(${JSON.stringify(source.url)});`,
-    `await sleep(${Number(source.waitMs ?? 3500)});`,
-    `const ${v}r = await ${v}.evaluate((sel) => [...document.querySelectorAll(sel)].map((a) => ({ text: a.innerText || a.textContent || '', href: a.href || (a.querySelector('a[href]') || {}).href || '' })),${JSON.stringify(source.itemSelector)});`,
-    `await closeTab(${v});`,
-    `console.log(${JSON.stringify(MARK)} + JSON.stringify(${v}r));`,
-  ].join(' ');
-  const res = spawnSync('aside', ['repl', code], { encoding: 'utf8', timeout: 150_000, shell: false });
-  if (res.error) throw new Error('aside 실행 실패: ' + res.error.message);
-  const line = (res.stdout ?? '').split(/\r?\n/).find((l) => l.includes(MARK));
-  if (!line) throw new Error('aside 결과 없음: ' + ((res.stderr || '') + (res.stdout || '')).replace(/\s+/g, ' ').slice(0, 200));
-  return toItems(JSON.parse(line.slice(line.indexOf(MARK) + MARK.length)), source);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const code = [
+      `{ const p = await openTab(${JSON.stringify(source.url)}); try {`,
+      `await sleep(${Number(source.waitMs ?? 3500) + attempt * 3000});`,
+      `const rows = await p.evaluate((sel) => [...document.querySelectorAll(sel)].map((a) => ({ text: a.innerText || a.textContent || '', href: a.href || (a.querySelector('a[href]') || {}).href || '' })),${JSON.stringify(source.itemSelector)});`,
+      `console.log(${JSON.stringify(MARK)} + JSON.stringify(rows));`,
+      '} finally { await closeTab(p); } }',
+    ].join(' ');
+    try {
+      const items = toItems(readAside(code), source);
+      if (items.length || source.allowEmpty || attempt) return items;
+    } catch (err) {
+      if (attempt) throw err;
+    }
+    await new Promise(resolve => setTimeout(resolve, 2500));
+  }
 }

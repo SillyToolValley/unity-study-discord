@@ -36,6 +36,9 @@ header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content:
 h1 { margin: 0; font-size: 26px; font-weight: 750; letter-spacing: -0.03em; }
 .sub { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
 .stats { display: flex; gap: 18px; color: var(--muted); font-size: 13px; }
+.stats button { padding: 5px 0; border: 0; border-bottom: 2px solid transparent; background: none; cursor: pointer; color: inherit; text-align: left; }
+.stats button[aria-pressed="true"] { color: var(--accent); border-color: currentColor; }
+.stats button[aria-pressed="true"] b { color: inherit; }
 .stats b { display: block; color: var(--text); font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
 
 .subscribe { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; margin-bottom: 16px; }
@@ -63,13 +66,21 @@ select.btn { padding-right: 10px; }
 .chip[aria-pressed="true"] .n { color: inherit; opacity: .7; }
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
 .search { flex: 1 1 200px; min-width: 0; height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); }
+.search, .order { color: var(--text); }
+.order[hidden] { display: none; }
+.result { color: var(--muted); font-size: 13px; margin: 4px 0 14px; }
+.result button { cursor: pointer; color: var(--accent); border: 0; background: transparent; margin-left: 8px; }
 .search:focus, .btn:focus-visible, .chip:focus-visible, .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 .k-job { --k: var(--job); --ks: var(--job-soft); }
 .k-hackathon { --k: var(--hackathon); --ks: var(--hackathon-soft); }
 .k-contest { --k: var(--contest); --ks: var(--contest-soft); }
 .k-jam { --k: var(--jam); --ks: var(--jam-soft); }
-.dot.k-job, .dot.k-hackathon, .dot.k-contest, .dot.k-jam { background: var(--k); }
+.k-activity { --k: #08796f; --ks: #d7f5ee; }
+@media (prefers-color-scheme: dark) {
+  .k-activity { --k: #64e0cb; --ks: #123b39; }
+}
+.dot.k-job, .dot.k-hackathon, .dot.k-contest, .dot.k-jam, .dot.k-activity { background: var(--k); }
 
 /* 달력 */
 .month-head { display: flex; align-items: center; gap: 8px; margin: 6px 0 10px; }
@@ -120,6 +131,9 @@ footer { margin-top: 40px; color: var(--muted); font-size: 12px; line-height: 1.
   .wrap { padding: 18px 16px 48px; }
   h1 { font-size: 22px; }
   .stats { gap: 14px; }
+  .stats button { font-size: 12px; }
+  .toolbar { position: static; }
+  .search { flex-basis: 140px; }
   .cell { min-height: 58px; padding: 5px 4px; align-items: center; }
   .cell .chip-s, .cell .more, .num .cnt { display: none; }
   .num { justify-content: center; }
@@ -134,9 +148,9 @@ footer { margin-top: 40px; color: var(--muted); font-size: 12px; line-height: 1.
   <header>
     <div>
       <h1>커리어 마감 캘린더</h1>
-      <p class="sub">Unity · Unreal · Godot · 생성형 AI 관련 채용과 해커톤 · 공모전 · 게임잼</p>
+      <p class="sub">Unity · Unreal · Godot · 생성형 AI 관련 채용과 대외활동</p>
     </div>
-    <div class="stats" id="stats"></div>
+    <div class="stats" id="stats" role="group" aria-label="기간으로 필터"></div>
   </header>
 
   <details class="subscribe" id="subscribe">
@@ -146,7 +160,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: 12px; line-height: 1.
         <select class="btn" id="feed" aria-label="구독할 일정">
           <option value="calendar.ics">전체</option>
           <option value="jobs.ics">채용만</option>
-          <option value="events.ics">대외활동만 (해커톤·공모전·게임잼)</option>
+          <option value="events.ics">대외활동 · 해커톤 · 공모전 · 게임잼</option>
         </select>
         <a class="btn primary" id="gcal" target="_blank" rel="noopener">구글 캘린더에 추가</a>
         <a class="btn" id="webcal">애플·아웃룩 캘린더</a>
@@ -163,8 +177,12 @@ footer { margin-top: 40px; color: var(--muted); font-size: 12px; line-height: 1.
     </div>
     <div class="chips" id="kinds"></div>
     <input class="search" id="q" type="search" placeholder="회사, 공고명, 키워드 검색" aria-label="검색">
+    <select class="btn order" id="order" aria-label="목록 정렬">
+      <option value="deadline">마감순</option>
+      <option value="new">최신 수집순</option>
+    </select>
   </div>
-
+  <div class="result" id="result" role="status"></div>
   <main id="main"></main>
 
   <footer>
@@ -177,8 +195,8 @@ footer { margin-top: 40px; color: var(--muted); font-size: 12px; line-height: 1.
 <script>
 (function () {
   var DATA = JSON.parse(document.getElementById('data').textContent);
-  var KIND = { job: '채용', hackathon: '해커톤', contest: '공모전', jam: '게임잼' };
-  var KIND_ORDER = ['all', 'job', 'hackathon', 'contest', 'jam'];
+  var KIND = { job: '채용', activity: '대외활동', hackathon: '해커톤', contest: '공모전', jam: '게임잼' };
+  var KIND_ORDER = ['all', 'job', 'activity', 'hackathon', 'contest', 'jam'];
   var WD = ['일', '월', '화', '수', '목', '금', '토'];
 
   function pad(n) { return String(n).padStart(2, '0'); }
@@ -208,18 +226,25 @@ footer { margin-top: 40px; color: var(--muted); font-size: 12px; line-height: 1.
 
   // 주소의 #view=list&kind=job 으로 상태를 공유할 수 있게 한다.
   var hp = new URLSearchParams(location.hash.slice(1));
+  var periods = { all: '전체 공고', week: '7일 내 마감', fresh: '최근 3일 수집', undated: '마감일 미정' };
   var narrow = matchMedia('(max-width: 720px)').matches;
   var state = {
     view: hp.get('view') === 'month' || hp.get('view') === 'list' ? hp.get('view') : (narrow ? 'list' : 'month'),
-    kind: KIND[hp.get('kind')] ? hp.get('kind') : 'all',
-    q: '',
-    month: TODAY.slice(0, 7),
+    kind: KIND_ORDER.includes(hp.get('kind')) ? hp.get('kind') : 'all',
+    q: hp.get('q') || '',
+    period: Object.keys(periods).includes(hp.get('period')) ? hp.get('period') : 'all',
+    order: hp.get('order') === 'new' ? 'new' : 'deadline',
+    month: /^20\d\d-(0[1-9]|1[0-2])$/.test(hp.get('month')) ? hp.get('month') : TODAY.slice(0, 7),
     day: null,
   };
   function saveHash() {
     var p = new URLSearchParams();
     p.set('view', state.view);
     if (state.kind !== 'all') p.set('kind', state.kind);
+    if (state.period !== 'all') p.set('period', state.period);
+    if (state.order === 'new') p.set('order', state.order);
+    if (state.q) p.set('q', state.q);
+    if (state.view === 'month' && state.month !== TODAY.slice(0, 7)) p.set('month', state.month);
     history.replaceState(null, '', '#' + p.toString());
   }
 
@@ -228,8 +253,12 @@ footer { margin-top: 40px; color: var(--muted); font-size: 12px; line-height: 1.
     var q = state.q.trim().toLowerCase();
     return q ? items.filter(function (i) { return textOf(i).indexOf(q) >= 0; }) : items;
   }
-  function visible() {
-    return byQuery().filter(function (i) { return state.kind === 'all' || i.k === state.kind; });
+  function inKind(i) { return state.kind === 'all' || i.k === state.kind; }
+  function inPeriod(i, period) {
+    if (period === 'week') return i.d && diff(i.d) <= 7;
+    if (period === 'fresh') return isNew(i);
+    if (period === 'undated') return !i.d;
+    return true;
   }
 
   function dday(i) {
@@ -237,7 +266,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: 12px; line-height: 1.
     var n = diff(i.d);
     return h('span', { class: 'dday' + (n <= 3 ? ' urgent' : n <= 7 ? ' soon' : '') }, n <= 0 ? 'D-DAY' : 'D-' + n);
   }
-  function isNew(i) { return i.n && diff(i.n) >= -3; }
+  function isNew(i) { return i.n && diff(i.n) >= -2 && diff(i.n) <= 0; }
   function row(i) {
     var meta = [i.o, i.d ? fmt(i.d) + ' 마감' : '마감일 미정', i.m.slice(0, 4).join(' · ')].filter(Boolean).join('  ·  ');
     return h('a', { class: 'row k-' + i.k, href: i.u, target: '_blank', rel: 'noopener' },
@@ -250,19 +279,20 @@ footer { margin-top: 40px; color: var(--muted); font-size: 12px; line-height: 1.
     return h('div', { class: 'rows' }, list.length ? list.map(row) : h('div', { class: 'empty' }, '조건에 맞는 공고가 없어요.'));
   }
 
-  function renderStats() {
-    var dated = items.filter(function (i) { return i.d; });
-    var week = dated.filter(function (i) { return diff(i.d) <= 7; }).length;
-    var fresh = items.filter(isNew).length;
+  function renderStats(base) {
     var el = document.getElementById('stats');
-    el.replaceChildren(
-      h('div', null, h('b', null, items.length), '전체 공고'),
-      h('div', null, h('b', null, week), '7일 내 마감'),
-      h('div', null, h('b', null, fresh), '최근 3일 새 공고'));
+    el.replaceChildren.apply(el, Object.keys(periods).map(function (key) {
+      return h('button', { type: 'button', 'aria-pressed': String(state.period === key),
+        on: { click: function () {
+          state.period = key; state.day = null;
+          if (key !== 'all') state.view = 'list';
+          render();
+        } },
+      }, h('b', null, base.filter(function (i) { return inPeriod(i, key); }).length), periods[key]);
+    }));
   }
 
-  function renderKinds() {
-    var base = byQuery();
+  function renderKinds(base) {
     var el = document.getElementById('kinds');
     el.replaceChildren.apply(el, KIND_ORDER.map(function (k) {
       var n = k === 'all' ? base.length : base.filter(function (i) { return i.k === k; }).length;
@@ -329,6 +359,17 @@ footer { margin-top: 40px; color: var(--muted); font-size: 12px; line-height: 1.
   }
 
   function renderList(list) {
+    if (state.order === 'new') {
+      var days = new Map();
+      list.slice().sort(function (a,b) { return b.n.localeCompare(a.n); }).forEach(function (i) {
+        if (!days.has(i.n)) days.set(i.n, []);
+        days.get(i.n).push(i);
+      });
+      return days.size ? Array.from(days, function (entry) {
+        return h('section', { class: 'group' }, h('h3', null, entry[0] ? entry[0] + ' 최초 수집' : '수집일 미상',
+          h('span', { class: 'n' }, entry[1].length + '건')), rows(entry[1]));
+      }) : [rows([])];
+    }
     var groups = {};
     var thisYear = parse(TODAY).getFullYear();
     list.forEach(function (i) {
@@ -354,16 +395,34 @@ footer { margin-top: 40px; color: var(--muted); font-size: 12px; line-height: 1.
   function render() {
     saveHash();
     document.querySelectorAll('.seg button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.view === state.view)); });
-    renderKinds();
-    var list = visible();
+    var base = byQuery();
+    renderStats(base.filter(inKind));
+    var periodItems = base.filter(function (i) { return inPeriod(i, state.period); });
+    renderKinds(periodItems);
+    var list = periodItems.filter(inKind);
+    document.getElementById('order').hidden = state.view !== 'list';
+    var filtered = state.period !== 'all' || state.kind !== 'all' || state.q;
+    document.getElementById('result').replaceChildren(
+      (KIND[state.kind] || '전체 분야') + ' · ' + periods[state.period] + ' ' + list.length + '건',
+      filtered ? h('button', { type: 'button', on: { click: function () {
+        clearTimeout(qTimer); state.period = 'all'; state.kind = 'all'; state.q = ''; state.day = null;
+        document.getElementById('q').value = ''; render();
+      } } }, '필터 초기화') : '');
     var main = document.getElementById('main');
     main.replaceChildren.apply(main, state.view === 'month' ? renderMonth(list) : renderList(list));
   }
 
   document.querySelectorAll('.seg button').forEach(function (b) {
-    b.addEventListener('click', function () { state.view = b.dataset.view; state.day = null; render(); });
+    b.addEventListener('click', function () {
+      state.view = b.dataset.view; state.day = null;
+      if (state.view === 'month' && state.period === 'undated') state.period = 'all';
+      render();
+    });
   });
   var qTimer;
+  document.getElementById('q').value = state.q;
+  document.getElementById('order').value = state.order;
+  document.getElementById('order').addEventListener('change', function (e) { state.order = e.target.value; render(); });
   document.getElementById('q').addEventListener('input', function (e) {
     clearTimeout(qTimer);
     qTimer = setTimeout(function () { state.q = e.target.value; state.day = null; render(); }, 120);
@@ -389,7 +448,6 @@ footer { margin-top: 40px; color: var(--muted); font-size: 12px; line-height: 1.
 
   var up = new Date(DATA.updated);
   document.getElementById('updated').textContent = '마지막 업데이트: ' + up.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short' });
-  renderStats();
   render();
 })();
 </script>

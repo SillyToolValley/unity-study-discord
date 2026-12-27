@@ -6,6 +6,7 @@ import { openStore } from './store.js';
 import { matchTopics, isExpired, isStaleUndated } from './filter.js';
 import { post, hasWebhook } from './discord.js';
 import { kstDate, validDate } from './dates.js';
+import { classifyJobs, SOL_MODEL } from './sol.js';
 
 const args = process.argv.slice(2);
 const flag = (n) => args.includes(n);
@@ -18,9 +19,9 @@ const only = opt('--only');
 const MAX_POSTS = Number(process.env.MAX_POSTS_PER_RUN ?? 15);
 
 const { sources } = JSON.parse(readFileSync('config/sources.json', 'utf8'));
-const store = openStore(runner);
 const now = new Date().toISOString();
 const today = kstDate();
+const store = openStore(runner, today);
 const report = [];
 const failures = [];
 
@@ -38,9 +39,9 @@ for (const source of sources) {
     if (items.length === 0 && !source.allowEmpty) { row.상태 = '0건(구조 변경 의심)'; failures.push(source.id); }
     for (const raw of items) {
       // 있을 수 없는 날짜(13월 등)는 마감일 없음으로 둔다. 캘린더 생성이 통째로 실패하지 않게.
-      const item = { ...raw, kind: source.kind, deadline: validDate(raw.deadline) ? raw.deadline : null };
+      const item = { ...raw, kind: source.kind, source: source.id, deadline: validDate(raw.deadline) ? raw.deadline : null };
       if (store.has(item)) {
-        store.touch(item, today);
+        store.touch(item, today, now);
         continue;
       }
       row.신규++;
@@ -48,9 +49,7 @@ for (const source of sources) {
       if (matched.length) row.통과++;
       store.add({
         ...item,
-        source: source.id,
         sourceName: source.name,
-        kind: source.kind,
         firstSeen: now,
         matched,
         posted: seed || matched.length === 0 ? null : false,
@@ -66,14 +65,23 @@ console.table(report);
 
 // 게시 대기 중인 것을 마감이 가까운 순으로 올린다. 한 번에 MAX_POSTS건까지만.
 const queue = store.items
-  .filter((i) => i.posted === false && !isExpired(i) && !isStaleUndated(i))
+  .filter((i) => (!only || i.source === only) && i.posted === false && !isExpired(i) && !isStaleUndated(i))
   .sort((a, b) => (a.deadline ?? '9999').localeCompare(b.deadline ?? '9999'));
+
+if (runner === 'local' && !seed && !flag('--no-sol') && queue.length && (dryRun || hasWebhook())) {
+  try {
+    const count = classifyJobs(queue.slice(0, MAX_POSTS));
+    console.log(`Aside ${SOL_MODEL} 직무 분류 ${count}건`);
+  } catch {
+    console.warn(`Aside ${SOL_MODEL} 분류 실패. 기존 키워드로 계속합니다.`);
+  }
+}
 
 if (dryRun || seed || !hasWebhook()) {
   const why = dryRun ? '--dry-run' : seed ? '--seed' : '웹훅 미설정';
   console.log(`\n게시 대상 ${queue.length}건 (${why}이라 게시하지 않음)`);
   for (const i of queue.slice(0, 40)) {
-    console.log(`- [${i.kind}] ${i.title} | 마감 ${i.deadline ?? '-'} | ${i.matched.join(', ')} | ${i.url}`);
+    console.log(`- [${i.jobTrack ?? i.kind}] ${i.title} | 마감 ${i.deadline ?? '-'} | ${i.matched.join(', ')} | ${i.url}`);
   }
   if (queue.length > 40) console.log(`  ... 외 ${queue.length - 40}건`);
 } else {
@@ -82,8 +90,6 @@ if (dryRun || seed || !hasWebhook()) {
   for (const item of queue.slice(0, MAX_POSTS)) {
     try {
       await post(item);
-      item.posted = now;
-      sent++;
     } catch (err) {
       console.error(err.message);
       failures.push('discord');
@@ -98,6 +104,10 @@ if (dryRun || seed || !hasWebhook()) {
       }
       break;
     }
+    item.posted = now;
+    sent++;
+    // 다음 게시가 실패하거나 실행이 중단되어도 지금까지의 성공 기록은 남긴다.
+    store.save();
   }
   console.log(`\n게시 ${sent}건, 거부되어 뺀 것 ${rejected}건, 대기 ${queue.length - sent - rejected}건`);
 }

@@ -3,6 +3,9 @@ import { kstDate, addDays } from './dates.js';
 
 const cfg = JSON.parse(readFileSync('config/topics.json', 'utf8'));
 
+// 기존 수집 기록의 분류와 중복 판정 키를 바꾸지 않고 화면과 알림에서 분리한다.
+export const displayKind = (item) => item.source === 'linkareer-activity' ? 'activity' : item.kind;
+
 // 영문 키워드는 단어 단위로 찾는다("ar"가 "learn"에 걸리지 않게). 끝에 *가 있으면 앞부분만 맞으면 된다.
 // 한글 키워드는 포함 여부로 찾는다.
 function toRegex(keyword) {
@@ -84,6 +87,8 @@ export function matchJob(item) {
   // 직무는 제목에서만 찾는다. 부서명·태그(예: "Development" 부서의 마케터)에 걸리지 않게.
   const roles = hitsOf(groups.role ?? [], title);
   if (roles.length === 0) return [];
+  // 공조·시설 공무의 PM은 소프트웨어 프로젝트 직무가 아니다.
+  if (roles.every(r => r === 'PM') && /\bHVAC\b|공조|시설\s*공무/i.test(title)) return [];
   // 기획으로만 걸렸으면 게임·엔진·AI 관련 기획일 때만 통과시킨다(전략기획·웹기획 등은 뺀다).
   if (roles.every((r) => PLANNING_ROLES.has(r)) && !planningCtx.some(({ re }) => re.test(title))) return [];
   if (!genericRoleOk(roles, title)) return [];
@@ -162,4 +167,4 @@ export const isExpired = (item, today = kstDate()) =>
 // 마감일이 없는 공고는 목록에서 마지막으로 본 뒤 이 기간이 지나면 끝난 것으로 본다(캘린더에서 내림).
 export const UNDATED_KEEP_DAYS = 10;
 export const isStaleUndated = (item, today = kstDate()) =>
-  !item.deadline && String(item.lastSeen ?? item.firstSeen ?? '').slice(0, 10) < addDays(today, -UNDATED_KEEP_DAYS);
+  !item.deadline && (item.lastSeen ?? (item.firstSeen ? kstDate(Date.parse(item.firstSeen)) : '')) < addDays(today, -UNDATED_KEEP_DAYS);
